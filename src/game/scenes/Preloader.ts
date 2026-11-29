@@ -49,6 +49,10 @@ export class Preloader extends Scene
             frameWidth: 32,
             frameHeight: 32
         });
+        this.load.spritesheet("player_attacking", "/assets/Nerdy Guy attacking.png", {
+            frameWidth: 32,
+            frameHeight: 48
+        });
 
         // Cutscene Slides
         this.load.image("intro_slide", "/assets/cutscene_slides/intro slide.jpg");
@@ -93,6 +97,10 @@ export class Preloader extends Scene
         this.load.spritesheet("security_guard_stationary", "/assets/security guard sprites.png", {
             frameWidth: 32,
             frameHeight: 32
+        });
+        this.load.spritesheet("security_guard_attacking", "/assets/security guard attacking.png", {
+            frameWidth: 32,
+            frameHeight: 48
         });
 
         // Pizza Shop Scene Assets
@@ -196,7 +204,7 @@ export class Preloader extends Scene
             if (this.sound.locked) {
                 this.sound.unlock();
             }
-            this.scene.start('MainMenu');
+            this.scene.start('Battle_in_Bank');
         };
 
         buttonBg.on('pointerover', () => {

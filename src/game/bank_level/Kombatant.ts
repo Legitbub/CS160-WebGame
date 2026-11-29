@@ -26,8 +26,10 @@ export class Kombatant {
   hasUsedBulletproofVest: boolean = false;
   textureKey: string;
   shootingTextureKey?: string;
+  meleeAttackTextureKey?: string;
   currentDirection: FacingDirection = 'down';
   isShooting: boolean = false;
+  meleeAttackFrameIndex: 0 | 1 | null = null;
   isActiveTurn: boolean = false;
   sprite: Phaser.GameObjects.Sprite;
   hpText?: Phaser.GameObjects.Text;
@@ -36,6 +38,8 @@ export class Kombatant {
   private arrowBounceOffset = { y: 0 };
   private facingFrames: Record<FacingDirection, number>;
   private shootingFrames: Record<FacingDirection, number>;
+  private meleeAttackFrames: Record<FacingDirection, [number, number]>;
+  private meleeAttackScale: number = 1;
 
   constructor(
     scene: Phaser.Scene,
@@ -47,7 +51,8 @@ export class Kombatant {
     isPlayer: boolean,
     textureKey: string = 'player_stationary',
     hasGunAttack?: boolean,
-    shootingTextureKey?: string
+    shootingTextureKey?: string,
+    meleeAttackTextureKey?: string
   ) {
     this.name = name;
     this.gridX = x;
@@ -58,6 +63,13 @@ export class Kombatant {
     this.textureKey = textureKey;
     this.hasGunAttack = hasGunAttack ?? (name === 'Bandit Captain');
     this.shootingTextureKey = shootingTextureKey ?? (this.hasGunAttack ? 'robber_shooting' : undefined);
+    this.meleeAttackTextureKey =
+      meleeAttackTextureKey ??
+      (textureKey === 'security_guard_stationary'
+        ? 'security_guard_attacking'
+        : textureKey === 'player_stationary'
+          ? 'player_attacking'
+          : undefined);
     if (this.hasGunAttack) {
       this.attackRange = 3;
     }
@@ -72,6 +84,26 @@ export class Kombatant {
 
     // 'robber_shooting' frames: 0 = down, 1 = up, 2 = left, 3 = right
     this.shootingFrames = { down: 0, up: 1, left: 2, right: 3 };
+
+    if (this.meleeAttackTextureKey === 'player_attacking') {
+      // 'player_attacking' (128x96, 32x48 frames): [windup, swing] per direction
+      this.meleeAttackFrames = {
+        down: [0, 1],
+        up: [2, 3],
+        right: [4, 5],
+        left: [6, 7]
+      };
+      this.meleeAttackScale = 0.9;
+    } else {
+      // 'security_guard_attacking' (128x96, 32x48 frames): [windup, swing] per direction
+      this.meleeAttackFrames = {
+        right: [0, 1],
+        left: [3, 2],
+        down: [4, 5],
+        up: [6, 7]
+      };
+      this.meleeAttackScale = 0.9;
+    }
 
     const screen = gridToScreen(x, y);
     // Origin at (0.5, 0.75) aligns a character's feet with the diamond center
@@ -112,13 +144,24 @@ export class Kombatant {
     this.currentDirection = direction;
     if (this.isShooting && this.shootingTextureKey) {
       this.sprite.setTexture(this.shootingTextureKey, this.shootingFrames[direction]);
+      this.sprite.setScale(1);
+    } else if (this.meleeAttackFrameIndex !== null && this.meleeAttackTextureKey) {
+      const frame = this.meleeAttackFrames[direction][this.meleeAttackFrameIndex];
+      this.sprite.setTexture(this.meleeAttackTextureKey, frame);
+      this.sprite.setScale(this.meleeAttackScale);
     } else {
       this.sprite.setTexture(this.textureKey, this.facingFrames[direction]);
+      this.sprite.setScale(1);
     }
   }
 
   setShooting(shooting: boolean) {
     this.isShooting = shooting;
+    this.setDirection(this.currentDirection);
+  }
+
+  setMeleeAttackFrame(frameIndex: 0 | 1 | null) {
+    this.meleeAttackFrameIndex = frameIndex;
     this.setDirection(this.currentDirection);
   }
 

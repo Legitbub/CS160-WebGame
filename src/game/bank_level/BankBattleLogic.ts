@@ -4,7 +4,8 @@ import {
     getReachableCells,
     findPath,
     getAttackableCells,
-    getItemTargetCells
+    getItemTargetCells,
+    getCoinTossTargetCells
 } from "./Battlefield";
 import { Kombatant } from "./Kombatant";
 
@@ -29,8 +30,9 @@ export interface ItemDefinition {
     name: string;
     description: string;
     count: number;
-    effect: 'heal' | 'damage';
+    effect: 'heal' | 'damage' | 'coin_toss';
     amount: number;
+    allowedUser?: string;
 }
 
 export interface UnitSpawnConfig {
@@ -43,12 +45,31 @@ export interface UnitSpawnConfig {
     textureKey: string;
     hasGunAttack?: boolean;
     shootingTextureKey?: string;
+    meleeAttackTextureKey?: string;
 }
 
 export const INITIAL_BANK_UNITS: UnitSpawnConfig[] = [
-    { name: "You", x: 2, y: 11, speed: 12, moveRange: 6, isPlayer: true, textureKey: "player_stationary" },
+    {
+        name: "You",
+        x: 2,
+        y: 11,
+        speed: 12,
+        moveRange: 6,
+        isPlayer: true,
+        textureKey: "player_stationary",
+        meleeAttackTextureKey: "player_attacking"
+    },
     { name: "Bandit", x: 16, y: 2, speed: 11, moveRange: 4, isPlayer: false, textureKey: "robber_stationary" },
-    { name: "Security Guard", x: 3, y: 13, speed: 10, moveRange: 5, isPlayer: true, textureKey: "security_guard_stationary" },
+    {
+        name: "Security Guard",
+        x: 3,
+        y: 13,
+        speed: 10,
+        moveRange: 5,
+        isPlayer: true,
+        textureKey: "security_guard_stationary",
+        meleeAttackTextureKey: "security_guard_attacking"
+    },
     {
         name: "Bandit Captain",
         x: 18,
@@ -66,7 +87,14 @@ export function createInitialInventory(): ItemDefinition[] {
     return [
         { name: "Lollipop", description: "Restores 40 HP to a unit", count: 3, effect: 'heal', amount: 40 },
         { name: "5 Hour Energy", description: "Restores 80 HP to a unit", count: 1, effect: 'heal', amount: 80 },
-        { name: "Coin Toss", description: "Deals 25 DMG to a target", count: 3, effect: 'damage', amount: 25 }
+        {
+            name: "Coin Toss",
+            description: "Robbers are distracted by money, right?!",
+            count: 1,
+            effect: 'coin_toss',
+            amount: 0,
+            allowedUser: "You"
+        }
     ];
 }
 
@@ -91,6 +119,14 @@ export interface BankBattleView {
     ): void;
     showDamageOrHealEffect(target: Kombatant, delta: number, actualDelta: number): void;
     showBattleTextBox?(message: string, onComplete: () => void): void;
+    animateCoinToss?(
+        thrower: Kombatant,
+        targetSquare: BattleSquare,
+        onCoinLanded: () => void,
+        onComplete: () => void
+    ): void;
+    placeCoinMarker?(square: BattleSquare): void;
+    removeCoinMarker?(): void;
     delay(ms: number, callback: () => void): void;
     onVictory(): void;
 }
@@ -106,6 +142,7 @@ export class BankBattleLogic {
     highlightedSquares: BattleSquare[] = [];
     selectedItem: ItemDefinition | null = null;
     isAnimatingMove: boolean = false;
+    coinSquare: BattleSquare | null = null;
 
     constructor(grid: BattleGrid, units: Kombatant[], view: BankBattleView) {
         this.grid = grid;
@@ -186,7 +223,9 @@ export class BankBattleLogic {
         this.highlightedSquares = [];
         this.view.updateHighlights();
 
-        const hasItemsLeft = this.inventory.some(item => item.count > 0);
+        const hasItemsLeft = this.inventory.some(
+            item => item.count > 0 && (!item.allowedUser || item.allowedUser === unit.name)
+        );
         const enemyInRange = getAttackableCells(unit, this.grid).some(
             sq => sq.occupiedBy && sq.occupiedBy.isPlayer !== unit.isPlayer
         );
@@ -229,7 +268,11 @@ export class BankBattleLogic {
         this.highlightedSquares = [];
         this.view.updateHighlights();
 
-        const itemOptions: MenuOption[] = this.inventory.map(item => ({
+        const usableItems = this.inventory.filter(
+            item => !item.allowedUser || item.allowedUser === unit.name
+        );
+
+        const itemOptions: MenuOption[] = usableItems.map(item => ({
             label: `${item.name} x${item.count}`,
             enabled: item.count > 0,
             disabledReason: `Out of ${item.name}!`,
@@ -318,6 +361,24 @@ export class BankBattleLogic {
 
         this.selectedItem = item;
         this.state = 'SELECTING_ITEM_TARGET';
+
+        if (item.effect === 'coin_toss') {
+            this.highlightedSquares = getCoinTossTargetCells(unit, this.grid);
+            this.view.updateHighlights();
+
+            this.view.showMenu(`${unit.name} - ${item.name}`, [
+                {
+                    label: "← Back to Items",
+                    enabled: true,
+                    action: () => this.cancelSubState()
+                }
+            ]);
+            this.view.setInfoText(
+                `${item.name}: ${item.description} — Click any GREEN tile within 4x4 range!`
+            );
+            return;
+        }
+
         this.highlightedSquares = getItemTargetCells(unit, this.grid);
         this.view.updateHighlights();
 
@@ -386,7 +447,11 @@ export class BankBattleLogic {
         this.highlightedSquares = [];
         this.view.updateHighlights();
 
-        const damage = attacker.hasGunAttack ? 80 : (attacker.isPlayer ? 50 : 25);
+        const damage = attacker.hasGunAttack
+            ? 80
+            : attacker.name === "Security Guard"
+              ? 50
+              : 25;
         let bulletproofVestTriggered = false;
 
         this.view.animateAttack(
@@ -449,13 +514,54 @@ export class BankBattleLogic {
 
     executeItem(user: Kombatant, targetSquare: BattleSquare) {
         if (!this.selectedItem) return;
+        const item = this.selectedItem;
+
+        if (item.effect === 'coin_toss') {
+            if (!targetSquare.accessible || targetSquare.occupiedBy) {
+                this.view.setInfoText("Select an empty green tile to toss the coin!");
+                return;
+            }
+
+            this.selectedItem = null;
+            this.isAnimatingMove = true;
+            this.view.hideMenu();
+            this.highlightedSquares = [];
+            this.view.updateHighlights();
+
+            item.count = Math.max(0, item.count - 1);
+            user.hasActed = true;
+
+            const finishCoinToss = () => {
+                user.setPosition(user.gridX, user.gridY);
+                this.view.delay(450, () => {
+                    this.isAnimatingMove = false;
+                    if (!this.checkBattleEnd() && user.isPlayer) {
+                        this.endTurn();
+                    }
+                });
+            };
+
+            const onCoinLanded = () => {
+                this.coinSquare = targetSquare;
+                this.view.placeCoinMarker?.(targetSquare);
+                this.view.setInfoText(`${user.name} tossed a coin onto the floor!`);
+            };
+
+            if (this.view.animateCoinToss) {
+                this.view.animateCoinToss(user, targetSquare, onCoinLanded, finishCoinToss);
+            } else {
+                onCoinLanded();
+                finishCoinToss();
+            }
+            return;
+        }
+
         const target = targetSquare.occupiedBy;
         if (!target) {
             this.view.setInfoText("Select a green tile occupied by a unit!");
             return;
         }
 
-        const item = this.selectedItem;
         this.selectedItem = null;
         this.isAnimatingMove = true;
         this.view.hideMenu();
@@ -587,6 +693,45 @@ export class BankBattleLogic {
 
         this.view.delay(500, () => {
             if (this.state === 'GAME_OVER') return;
+
+            // Check if an active coin is within a 4x4 radius of this enemy
+            if (
+                this.coinSquare &&
+                (!this.coinSquare.occupiedBy || this.coinSquare.occupiedBy === aiUnit) &&
+                Math.abs(aiUnit.gridX - this.coinSquare.x) <= 4 &&
+                Math.abs(aiUnit.gridY - this.coinSquare.y) <= 4
+            ) {
+                const coinTarget = this.coinSquare;
+                const onReachedCoin = () => {
+                    this.coinSquare = null;
+                    this.view.removeCoinMarker?.();
+                    this.view.setInfoText(`${aiUnit.name}: "Whoa, 62 cents!"`);
+
+                    const finishDistractedTurn = () => {
+                        if (this.state !== 'GAME_OVER') {
+                            this.endTurn();
+                        }
+                    };
+
+                    if (this.view.showBattleTextBox) {
+                        this.view.showBattleTextBox("Whoa, 62 cents!", finishDistractedTurn);
+                    } else {
+                        this.view.delay(700, finishDistractedTurn);
+                    }
+                };
+
+                if (aiUnit.gridX === coinTarget.x && aiUnit.gridY === coinTarget.y) {
+                    onReachedCoin();
+                    return;
+                }
+
+                const coinPath = findPath(aiUnit, coinTarget, this.grid);
+                if (coinPath.length > 1) {
+                    this.view.setInfoText(`${aiUnit.name} spotted a shiny coin!`);
+                    this.executeMove(aiUnit, coinTarget, onReachedCoin);
+                    return;
+                }
+            }
 
             const playerTargets = this.units.filter(u => u.isPlayer && u.hp > 0);
             if (playerTargets.length === 0) {

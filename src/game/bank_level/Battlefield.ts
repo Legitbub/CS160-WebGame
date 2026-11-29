@@ -276,3 +276,24 @@ export function getItemTargetCells(unit: Kombatant, grid: BattleGrid): BattleSqu
 
   return itemCells;
 }
+
+export function getCoinTossTargetCells(unit: Kombatant, grid: BattleGrid): BattleSquare[] {
+  const targetCells: BattleSquare[] = [];
+  const radius = 4;
+
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dy = -radius; dy <= radius; dy++) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = unit.gridX + dx;
+      const ny = unit.gridY + dy;
+      if (grid.isValidSquare(nx, ny)) {
+        const sq = grid.squares[nx][ny];
+        if (sq.accessible && !sq.occupiedBy) {
+          targetCells.push(sq);
+        }
+      }
+    }
+  }
+
+  return targetCells;
+}

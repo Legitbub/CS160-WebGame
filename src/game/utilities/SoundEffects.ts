@@ -194,6 +194,55 @@ export function playHitSound(scene: Phaser.Scene): void {
 }
 
 /**
+ * Quiet, airy whoosh sound for melee attack wind-ups before the impact hit.
+ */
+export function playWhooshSound(scene: Phaser.Scene): void {
+    const ctx = getAudioContext(scene);
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const duration = 0.22;
+
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const output = noiseBuffer.getChannelData(0);
+
+    for (let i = 0; i < bufferSize; i++) {
+        const t = i / bufferSize;
+        // Smooth bell-shaped envelope for a soft breathy whoosh
+        const env = Math.sin(t * Math.PI);
+        output[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+
+    const bandpass = ctx.createBiquadFilter();
+    bandpass.type = "bandpass";
+    bandpass.Q.setValueAtTime(1.6, now);
+    bandpass.frequency.setValueAtTime(340, now);
+    bandpass.frequency.exponentialRampToValueAtTime(1150, now + duration * 0.55);
+    bandpass.frequency.exponentialRampToValueAtTime(520, now + duration);
+
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = "lowpass";
+    lowpass.frequency.setValueAtTime(2200, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + duration * 0.45);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(bandpass);
+    bandpass.connect(lowpass);
+    lowpass.connect(gain);
+    gain.connect(ctx.destination);
+
+    noise.start(now);
+    noise.stop(now + duration);
+}
+
+/**
  * Smooth, uniform electronic Yu-Gi-Oh! Life Points counter sound:
  * Every tick plays at the exact same constant high-guitar-string pitch (1385Hz)
  * with a soft fade-in/fade-out envelope so it sounds completely steady and non-erratic.

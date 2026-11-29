@@ -10,7 +10,7 @@ import {
     INITIAL_BANK_UNITS,
     MenuOption
 } from "../bank_level/BankBattleLogic";
-import { playPewPew, playHitSound, playHealSound } from "../utilities/SoundEffects";
+import { playPewPew, playHitSound, playHealSound, playWhooshSound } from "../utilities/SoundEffects";
 import { showTextBox } from "../utilities/TextBox";
 
 export class Battle_in_Bank extends Scene implements BankBattleView {
@@ -35,6 +35,8 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
     private menuPointer!: Phaser.GameObjects.Text;
 
     private hoveredGridPos: { x: number; y: number } | null = null;
+    private coinMarker?: Phaser.GameObjects.Image;
+    private coinMarkerTween?: Phaser.Tweens.Tween;
 
     private cursors?: Types.Input.Keyboard.CursorKeys;
     private keyW?: Input.Keyboard.Key;
@@ -107,7 +109,8 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
                 cfg.isPlayer,
                 cfg.textureKey,
                 cfg.hasGunAttack,
-                cfg.shootingTextureKey
+                cfg.shootingTextureKey,
+                cfg.meleeAttackTextureKey
             );
             unit.setDirection(cfg.isPlayer ? 'right' : 'left');
             grid.squares[cfg.x][cfg.y].occupiedBy = unit;
@@ -115,6 +118,7 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
         });
 
         this.battle = new BankBattleLogic(grid, units, this);
+        this.ensureCoinTexture();
 
         // Build UI (Turn banner, Controls Guide, Unit Status HUD, Info bar, and FFT-style Options Menu)
         this.createUI();
@@ -172,6 +176,126 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
 
     onVictory() {
         this.registry.set("bankCompleted", true);
+    }
+
+    private ensureCoinTexture() {
+        if (this.textures.exists("runnerCoin")) {
+            return;
+        }
+
+        const graphics = this.add.graphics();
+        graphics.fillStyle(0xffd700, 1);
+        graphics.fillCircle(8, 8, 7);
+        graphics.lineStyle(2, 0xffa500, 1);
+        graphics.strokeCircle(8, 8, 7);
+        graphics.generateTexture("runnerCoin", 16, 16);
+        graphics.destroy();
+    }
+
+    placeCoinMarker(square: BattleSquare) {
+        this.removeCoinMarker();
+        this.ensureCoinTexture();
+
+        const screen = gridToScreen(square.x, square.y);
+        const depth = (square.x + square.y) * 10 + 1;
+
+        this.coinMarker = this.add
+            .image(screen.x, screen.y - 2, "runnerCoin")
+            .setScale(0.65)
+            .setDepth(depth);
+
+        this.coinMarkerTween = this.tweens.add({
+            targets: this.coinMarker,
+            y: screen.y - 5,
+            duration: 500,
+            yoyo: true,
+            repeat: -1,
+            ease: "Sine.easeInOut"
+        });
+    }
+
+    removeCoinMarker() {
+        if (this.coinMarkerTween) {
+            this.coinMarkerTween.stop();
+            this.coinMarkerTween = undefined;
+        }
+        if (this.coinMarker) {
+            this.coinMarker.destroy();
+            this.coinMarker = undefined;
+        }
+    }
+
+    animateCoinToss(
+        thrower: Kombatant,
+        targetSquare: BattleSquare,
+        onCoinLanded: () => void,
+        onComplete: () => void
+    ) {
+        this.ensureCoinTexture();
+
+        const dx = targetSquare.x - thrower.gridX;
+        const dy = targetSquare.y - thrower.gridY;
+        this.updateSpriteDirection(thrower, dx, dy);
+
+        const origScreen = gridToScreen(thrower.gridX, thrower.gridY);
+        const targetScreen = gridToScreen(targetSquare.x, targetSquare.y);
+        const dirNorm = Math.hypot(targetScreen.x - origScreen.x, targetScreen.y - origScreen.y) || 1;
+        const lungeX = origScreen.x + ((targetScreen.x - origScreen.x) / dirNorm) * 6;
+        const lungeY = origScreen.y + ((targetScreen.y - origScreen.y) / dirNorm) * 6;
+
+        const launchCoin = () => {
+            const flyingCoin = this.add
+                .image(origScreen.x, origScreen.y - 10, "runnerCoin")
+                .setScale(0.65)
+                .setDepth(1000);
+
+            const arcState = { t: 0 };
+            this.tweens.add({
+                targets: arcState,
+                t: 1,
+                duration: 240,
+                ease: "Linear",
+                onUpdate: () => {
+                    const t = arcState.t;
+                    const x = Phaser.Math.Linear(origScreen.x, targetScreen.x, t);
+                    const baseY = Phaser.Math.Linear(origScreen.y - 10, targetScreen.y - 2, t);
+                    const arcHeight = Math.sin(t * Math.PI) * 22;
+                    flyingCoin.setPosition(x, baseY - arcHeight);
+                },
+                onComplete: () => {
+                    flyingCoin.destroy();
+                    onCoinLanded();
+                    if (thrower.meleeAttackTextureKey) {
+                        thrower.setMeleeAttackFrame(null);
+                    }
+                    onComplete();
+                }
+            });
+        };
+
+        if (thrower.meleeAttackTextureKey) {
+            thrower.setMeleeAttackFrame(0);
+            playWhooshSound(this);
+
+            this.time.delayedCall(240, () => {
+                thrower.setMeleeAttackFrame(1);
+
+                this.tweens.add({
+                    targets: thrower.sprite,
+                    x: lungeX,
+                    y: lungeY,
+                    duration: 110,
+                    yoyo: true,
+                    onUpdate: () => {
+                        thrower.syncOverheadUI();
+                    }
+                });
+
+                launchCoin();
+            });
+        } else {
+            launchCoin();
+        }
     }
 
     animateMove(unit: Kombatant, steps: BattleSquare[], onComplete: () => void) {
@@ -268,11 +392,43 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
         // Guard flag because Phaser's onYoyo fires once per tweened property (x and y)
         let damageApplied = false;
 
+        if (attacker.meleeAttackTextureKey) {
+            attacker.setMeleeAttackFrame(0);
+            playWhooshSound(this);
+
+            this.time.delayedCall(240, () => {
+                attacker.setMeleeAttackFrame(1);
+
+                this.tweens.add({
+                    targets: attacker.sprite,
+                    x: lungeX,
+                    y: lungeY,
+                    duration: 130,
+                    yoyo: true,
+                    onYoyo: () => {
+                        if (damageApplied) return;
+                        damageApplied = true;
+                        onHit();
+                    },
+                    onUpdate: () => {
+                        attacker.syncOverheadUI();
+                    },
+                    onComplete: () => {
+                        this.time.delayedCall(120, () => {
+                            attacker.setMeleeAttackFrame(null);
+                            onComplete();
+                        });
+                    }
+                });
+            });
+            return;
+        }
+
         this.tweens.add({
             targets: attacker.sprite,
             x: lungeX,
             y: lungeY,
-            duration: 130,
+            duration: 150,
             yoyo: true,
             onYoyo: () => {
                 if (damageApplied) return;

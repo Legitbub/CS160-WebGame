@@ -13,6 +13,7 @@ interface RunnerStartData {
     lap?: number;
     packageCondition?: number;
     elapsedTime?: number;
+    shieldActive?: boolean;
 }
 
 export class Runner extends Scene {
@@ -30,6 +31,7 @@ export class Runner extends Scene {
 
     private currentLane = 1;
     private gameEnded = false;
+    private isInvulnerable = false;
 
     private runSpeed = 180;
     private elapsedTime = 0;
@@ -45,10 +47,13 @@ export class Runner extends Scene {
     private startingLap = 1;
     private startingElapsedTime = 0;
     private startingPackageCondition = 100;
+    private startingShieldActive = false;
 
     private lapGoal = 5;
 
     private comboTimer?: Phaser.Time.TimerEvent;
+    private invulnerabilityTimer?: Phaser.Time.TimerEvent;
+    private invulnerabilityBlinkTimer?: Phaser.Time.TimerEvent;
 
     constructor() {
         super("Runner");
@@ -62,6 +67,8 @@ export class Runner extends Scene {
             data.elapsedTime ?? 0;
         this.startingPackageCondition =
             data.packageCondition ?? 100;
+        this.startingShieldActive =
+            data.shieldActive ?? false;
     }
 
     preload() {
@@ -87,6 +94,9 @@ export class Runner extends Scene {
 
     create() {
         this.gameEnded = false;
+        this.isInvulnerable = false;
+        this.invulnerabilityTimer?.remove(false);
+        this.invulnerabilityBlinkTimer?.remove(false);
         this.currentLane = 1;
         this.combo = 0;
 
@@ -206,7 +216,9 @@ export class Runner extends Scene {
             );
 
         this.powerUps.create(map);
-        this.hud.create();
+        this.powerUps.setShieldActive(
+            this.startingShieldActive
+        );
 
         this.physics.world.setBounds(
             0,
@@ -222,11 +234,21 @@ export class Runner extends Scene {
             map.heightInPixels
         );
 
-        this.cameras.main.setZoom(2);
+        const cameraZoom = 2;
+        const followOffsetY =
+            (this.scale.height / cameraZoom) * 0.32;
+
+        this.cameras.main.setZoom(cameraZoom);
         this.cameras.main.startFollow(
             this.player,
-            true
+            true,
+            1,
+            1,
+            0,
+            followOffsetY
         );
+
+        this.hud.create();
 
         this.input.keyboard?.removeAllListeners();
 
@@ -362,7 +384,8 @@ export class Runner extends Scene {
                 coins: this.coinsCollected,
                 lap: this.lap + 1,
                 elapsedTime: this.elapsedTime,
-                packageCondition: this.packageCondition
+                packageCondition: this.packageCondition,
+                shieldActive: this.powerUps.hasShield()
             });
         });
     }
@@ -590,11 +613,17 @@ export class Runner extends Scene {
             return;
         }
 
+        const previousLane =
+            this.currentLane;
+
         const targetLane =
             nextLane;
 
         const laneChangeY =
             this.player.y;
+
+        const conditionBeforeDodge =
+            this.packageCondition;
 
         this.currentLane =
             targetLane;
@@ -625,8 +654,16 @@ export class Runner extends Scene {
         this.time.delayedCall(
             120,
             () => {
+                if (
+                    this.gameEnded ||
+                    this.packageCondition <
+                        conditionBeforeDodge
+                ) {
+                    return;
+                }
+
                 this.cars.checkLaneChangeNearMiss(
-                    targetLane,
+                    previousLane,
                     laneChangeY
                 );
             }
@@ -669,12 +706,15 @@ export class Runner extends Scene {
     }
 
     private handleCarCollision() {
-        if (this.gameEnded) {
+        if (this.gameEnded || this.isInvulnerable) {
             return;
         }
 
         if (this.powerUps.consumeShield()) {
-            this.packageCondition -= 25;
+            this.packageCondition = Math.max(
+                0,
+                this.packageCondition - 25
+            );
             this.score = Math.max(
                 0,
                 this.score - 100
@@ -690,11 +730,44 @@ export class Runner extends Scene {
             );
 
             if (this.packageCondition > 0) {
+                this.startInvulnerability(1200);
                 return;
             }
         }
 
         this.endGame();
+    }
+
+    private startInvulnerability(durationMs: number) {
+        this.isInvulnerable = true;
+        this.invulnerabilityTimer?.remove(false);
+        this.invulnerabilityBlinkTimer?.remove(false);
+
+        let dimmed = true;
+        this.player.setAlpha(0.35);
+
+        this.invulnerabilityBlinkTimer =
+            this.time.addEvent({
+                delay: 90,
+                loop: true,
+                callback: () => {
+                    dimmed = !dimmed;
+                    this.player.setAlpha(
+                        dimmed ? 0.35 : 1
+                    );
+                }
+            });
+
+        this.invulnerabilityTimer = this.time.delayedCall(
+            durationMs,
+            () => {
+                this.isInvulnerable = false;
+                this.invulnerabilityBlinkTimer?.remove(
+                    false
+                );
+                this.player.setAlpha(1);
+            }
+        );
     }
 
     private endGame() {
@@ -705,6 +778,10 @@ export class Runner extends Scene {
         this.gameEnded = true;
 
         this.comboTimer?.remove(false);
+        this.invulnerabilityTimer?.remove(false);
+        this.invulnerabilityBlinkTimer?.remove(false);
+        this.isInvulnerable = false;
+        this.player.setAlpha(1);
 
         this.player.setVelocity(0, 0);
         this.player.anims.stop();
@@ -794,34 +871,94 @@ export class Runner extends Scene {
                 useHandCursor: true
             });
 
-        retry.on("pointerover", () => {
-            retry.setColor("#ffe600");
-        });
-
-        retry.on("pointerout", () => {
-            retry.setColor("#ffffff");
-        });
-
-        exit.on("pointerover", () => {
-            exit.setColor("#ffe600");
-        });
-
-        exit.on("pointerout", () => {
-            exit.setColor("#ffffff");
-        });
-
-        retry.on("pointerdown", () => {
-            this.scene.restart();
-        });
-
-        exit.on("pointerdown", () => {
-            this.scene.start("City", {
-                spawnAt: {
-                    x: 3,
-                    y: 6
+        const options = [
+            {
+                button: retry,
+                action: () => {
+                    this.scene.restart();
                 }
+            },
+            {
+                button: exit,
+                action: () => {
+                    this.scene.start("City", {
+                        spawnAt: {
+                            x: 3,
+                            y: 6
+                        }
+                    });
+                }
+            }
+        ];
+
+        let selectedIndex = 0;
+        let confirmed = false;
+
+        const updateSelection = () => {
+            options.forEach((option, index) => {
+                const isSelected = index === selectedIndex;
+
+                option.button.setColor(
+                    isSelected ? "#ffe600" : "#ffffff"
+                );
+                option.button.setScale(
+                    isSelected ? 1.15 : 1
+                );
+            });
+        };
+
+        const confirmSelection = () => {
+            if (confirmed) {
+                return;
+            }
+
+            confirmed = true;
+            this.input.keyboard?.removeAllListeners();
+            options[selectedIndex].action();
+        };
+
+        options.forEach((option, index) => {
+            option.button.on("pointerover", () => {
+                selectedIndex = index;
+                updateSelection();
+            });
+
+            option.button.on("pointerdown", () => {
+                selectedIndex = index;
+                updateSelection();
+                confirmSelection();
             });
         });
+
+        this.input.keyboard?.removeAllListeners();
+
+        const moveSelection = (delta: number) => {
+            selectedIndex =
+                (selectedIndex + delta + options.length) %
+                options.length;
+            updateSelection();
+        };
+
+        this.input.keyboard?.on("keydown-LEFT", () =>
+            moveSelection(-1)
+        );
+        this.input.keyboard?.on("keydown-RIGHT", () =>
+            moveSelection(1)
+        );
+        this.input.keyboard?.on("keydown-UP", () =>
+            moveSelection(-1)
+        );
+        this.input.keyboard?.on("keydown-DOWN", () =>
+            moveSelection(1)
+        );
+        this.input.keyboard?.on("keydown-SPACE", () =>
+            confirmSelection()
+        );
+        this.input.keyboard?.on("keydown-ENTER", () =>
+            confirmSelection()
+        );
+
+        updateSelection();
     }
 
     private randomBetween(

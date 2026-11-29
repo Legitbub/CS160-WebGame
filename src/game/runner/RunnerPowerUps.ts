@@ -148,6 +148,14 @@ export class RunnerPowerUps {
         );
     }
 
+    hasShield() {
+        return this.shieldActive;
+    }
+
+    setShieldActive(active: boolean) {
+        this.shieldActive = active;
+    }
+
     consumeShield() {
         if (!this.shieldActive) {
             return false;

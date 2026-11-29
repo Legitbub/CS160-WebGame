@@ -111,7 +111,7 @@ export class RunnerCars {
             });
         }
 
-        this.scene.physics.add.collider(
+        this.scene.physics.add.overlap(
             this.player,
             collisionGroup,
             () => {
@@ -134,25 +134,32 @@ export class RunnerCars {
     }
 
     public checkLaneChangeNearMiss(
-        targetLane: number,
+        previousLane: number,
         laneChangeY: number
     ) {
+        const playerHeight = this.player.height;
+
         const nearbyCar = this.cars.find(
             (car) => {
                 if (car.nearMissAwarded) {
                     return false;
                 }
 
-                if (car.lane !== targetLane) {
+                if (car.lane !== previousLane) {
                     return false;
                 }
 
                 const distanceAhead =
                     laneChangeY - car.y;
 
+                const edgeGap =
+                    distanceAhead -
+                    (playerHeight + car.height) / 2;
+
                 return (
-                    distanceAhead >= 36 &&
-                    distanceAhead <= 160
+                    distanceAhead > 0 &&
+                    edgeGap >= 0 &&
+                    edgeGap <= playerHeight
                 );
             }
         );

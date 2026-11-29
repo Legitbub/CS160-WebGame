@@ -204,7 +204,7 @@ export class Preloader extends Scene
             if (this.sound.locked) {
                 this.sound.unlock();
             }
-            this.scene.start('Battle_in_Bank');
+            this.scene.start('MainMenu');
         };
 
         buttonBg.on('pointerover', () => {

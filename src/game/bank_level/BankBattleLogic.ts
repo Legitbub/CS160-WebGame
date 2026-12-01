@@ -26,6 +26,11 @@ export interface MenuOption {
     action: () => void;
 }
 
+export interface TurnOrderEntry {
+    unit: Kombatant;
+    consecutiveTurns: number;
+}
+
 export interface ItemDefinition {
     name: string;
     description: string;
@@ -115,9 +120,11 @@ export interface BankBattleView {
         defender: Kombatant,
         targetSquare: BattleSquare,
         onHit: () => void,
-        onComplete: () => void
+        onComplete: () => void,
+        missed?: boolean
     ): void;
     showDamageOrHealEffect(target: Kombatant, delta: number, actualDelta: number): void;
+    showMissEffect?(target: Kombatant): void;
     showBattleTextBox?(message: string, onComplete: () => void): void;
     animateCoinToss?(
         thrower: Kombatant,
@@ -159,6 +166,83 @@ export class BankBattleLogic {
 
     getActiveUnit(): Kombatant | undefined {
         return this.units[this.activeUnitIndex];
+    }
+
+    /**
+     * Returns all units ordered by who acts next according to the CT (Charge Time)
+     * queue, along with how many consecutive back-to-back turns each unit will take
+     * when their turn arrives. The currently active mover is always first, followed
+     * by alive units in exact upcoming turn order, and defeated units at the bottom.
+     */
+    getTurnOrder(): TurnOrderEntry[] {
+        const aliveUnits = this.units.filter(u => u.hp > 0);
+        const defeatedUnits = this.units.filter(u => u.hp <= 0);
+        if (aliveUnits.length === 0) {
+            return defeatedUnits.map(unit => ({ unit, consecutiveTurns: 1 }));
+        }
+
+        const activeUnit = aliveUnits.find(u => u.isActiveTurn);
+        const ordered: TurnOrderEntry[] = [];
+        const seen = new Set<Kombatant>();
+        let lastEntry: TurnOrderEntry | undefined;
+
+        if (activeUnit) {
+            lastEntry = { unit: activeUnit, consecutiveTurns: 1 };
+            ordered.push(lastEntry);
+            seen.add(activeUnit);
+        }
+
+        const sim = aliveUnits.map(u => ({
+            unit: u,
+            ct: u === activeUnit ? Math.max(0, u.ct - 100) : u.ct
+        }));
+
+        const simulateNextTurn = (): { unit: Kombatant; ct: number } => {
+            let ready: { unit: Kombatant; ct: number } | undefined;
+            while (!ready) {
+                for (const entry of sim) {
+                    entry.ct += entry.unit.speed;
+                    if (entry.ct >= 100 && (!ready || entry.ct > ready.ct)) {
+                        ready = entry;
+                    }
+                }
+            }
+            ready.ct = Math.max(0, ready.ct - 100);
+            return ready;
+        };
+
+        let safety = 0;
+        while (seen.size < aliveUnits.length && safety < 1000) {
+            safety++;
+            const ready = simulateNextTurn();
+            if (lastEntry && ready.unit === lastEntry.unit) {
+                lastEntry.consecutiveTurns += 1;
+            } else if (!seen.has(ready.unit)) {
+                lastEntry = { unit: ready.unit, consecutiveTurns: 1 };
+                seen.add(ready.unit);
+                ordered.push(lastEntry);
+            } else {
+                lastEntry = undefined;
+            }
+        }
+
+        // Check if the final unit added to the order also gets consecutive turns
+        if (aliveUnits.length > 1 && lastEntry) {
+            while (safety < 1000) {
+                safety++;
+                const ready = simulateNextTurn();
+                if (ready.unit === lastEntry.unit) {
+                    lastEntry.consecutiveTurns += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        return [
+            ...ordered,
+            ...defeatedUnits.map(unit => ({ unit, consecutiveTurns: 1 }))
+        ];
     }
 
     arePlayersAlive(): boolean {
@@ -454,11 +538,31 @@ export class BankBattleLogic {
               : 25;
         let bulletproofVestTriggered = false;
 
+        const tileDistance = Math.max(
+            Math.abs(targetSquare.x - attacker.gridX),
+            Math.abs(targetSquare.y - attacker.gridY)
+        );
+        const missChance = attacker.hasGunAttack
+            ? tileDistance >= 3
+                ? 0.1
+                : tileDistance === 2
+                  ? 0.05
+                  : 0
+            : 0;
+        const missed = missChance > 0 && Math.random() < missChance;
+
         this.view.animateAttack(
             attacker,
             defender,
             targetSquare,
             () => {
+                if (missed) {
+                    this.view.showMissEffect?.(defender);
+                    this.view.setInfoText(
+                        `${attacker.name} shot at ${defender.name}, but missed!`
+                    );
+                    return;
+                }
                 if (
                     attacker.hasGunAttack &&
                     defender.name === "Security Guard" &&
@@ -508,7 +612,8 @@ export class BankBattleLogic {
                 } else {
                     finishAttack();
                 }
-            }
+            },
+            missed
         );
     }
 
@@ -618,6 +723,7 @@ export class BankBattleLogic {
         if (!playersAlive) {
             this.state = 'GAME_OVER';
             this.units.forEach(u => u.setActiveTurn(false));
+            this.view.updateUnitStatusPanel();
             this.view.hideMenu();
             this.view.setTurnBanner("DEFEAT...");
             this.view.setInfoText("You were defeated! Press ENTER to retry.");
@@ -627,6 +733,7 @@ export class BankBattleLogic {
         if (!enemiesAlive) {
             this.state = 'GAME_OVER';
             this.units.forEach(u => u.setActiveTurn(false));
+            this.view.updateUnitStatusPanel();
             this.view.onVictory();
             this.view.hideMenu();
             this.view.setTurnBanner("VICTORY!");
@@ -675,6 +782,7 @@ export class BankBattleLogic {
         readyUnit.hasMoved = false;
         readyUnit.hasActed = false;
         this.units.forEach(u => u.setActiveTurn(u === readyUnit));
+        this.view.updateUnitStatusPanel();
 
         if (readyUnit.isPlayer) {
             this.openUnitMenu();

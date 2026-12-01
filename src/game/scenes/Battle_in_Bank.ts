@@ -27,7 +27,14 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
     private infoText!: Phaser.GameObjects.Text;
     private turnBannerText!: Phaser.GameObjects.Text;
     private controlsGuideText!: Phaser.GameObjects.Text;
-    private unitStatusText!: Phaser.GameObjects.Text;
+    private unitStatusContainer!: Phaser.GameObjects.Container;
+    private unitStatusBg!: Phaser.GameObjects.Rectangle;
+    private unitStatusHeader!: Phaser.GameObjects.Text;
+    private activeUnitGlow!: Phaser.GameObjects.Rectangle;
+    private activeUnitGlowTween?: Phaser.Tweens.Tween;
+    private unitStatusRows: Phaser.GameObjects.Text[] = [];
+    private unitMultiTurnBadges: Phaser.GameObjects.Text[] = [];
+    private lastGlowingUnit?: Kombatant;
 
     private currentMenuOptions: MenuOption[] = [];
     private menuTitleText!: Phaser.GameObjects.Text;
@@ -53,6 +60,29 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
         this.camera = this.cameras.main;
         this.camera.roundPixels = true;
         this.camera.setBackgroundColor(0x141824);
+
+        // Play Bank Battle background music (0s to 47s loop) and stop when leaving Battle_in_Bank
+        let bankBgm = this.sound.get("bank_bgm");
+        if (!bankBgm) {
+            bankBgm = this.sound.add("bank_bgm");
+            bankBgm.addMarker({
+                name: "bank_loop",
+                start: 0,
+                duration: 47,
+                config: {
+                    loop: true,
+                    volume: 0.7
+                }
+            });
+        }
+
+        if (!bankBgm.isPlaying) {
+            bankBgm.play("bank_loop");
+        }
+
+        this.events.once("shutdown", () => {
+            this.sound.stopByKey("bank_bgm");
+        });
 
         const tilemap = this.make.tilemap({ key: "bank_battle_map" });
         const mapConverted = gridToScreen(tilemap.width / 2, tilemap.height / 2);
@@ -140,14 +170,108 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
     }
 
     updateUnitStatusPanel() {
-        if (!this.unitStatusText) return;
-        const lines: string[] = ["UNIT STATUS"];
-        for (const u of this.battle.units) {
+        if (!this.unitStatusContainer) return;
+
+        const orderedEntries = this.battle.getTurnOrder();
+        const padX = 10;
+        const padY = 8;
+        const rowStep = 20;
+        const firstRowY = padY + Math.ceil(this.unitStatusHeader.height) + 6;
+
+        // Ensure we have one text row and multi-turn badge per unit
+        while (this.unitStatusRows.length < orderedEntries.length) {
+            const row = this.add.text(padX, firstRowY, "", {
+                fontFamily: '"Press Start 2P", monospace',
+                fontSize: "13px",
+                color: "#ecf0f1",
+                stroke: "#000000",
+                strokeThickness: 2,
+                resolution: 2
+            }).setOrigin(0, 0);
+            this.unitStatusContainer.add(row);
+            this.unitStatusRows.push(row);
+
+            const badge = this.add.text(0, 0, "", {
+                fontFamily: '"Press Start 2P", monospace',
+                fontSize: "20px",
+                fontStyle: "bold",
+                color: "#ffe066",
+                stroke: "#000000",
+                strokeThickness: 4,
+                resolution: 2
+            }).setOrigin(0, 0.5).setVisible(false);
+            this.unitStatusContainer.add(badge);
+            this.unitMultiTurnBadges.push(badge);
+        }
+
+        let maxWidth = this.unitStatusHeader.width;
+        let firstRowHeight = 16;
+
+        orderedEntries.forEach(({ unit: u }, index) => {
+            const row = this.unitStatusRows[index];
             const side = u.isPlayer ? "ALLY " : "ENEMY";
             const status = u.hp > 0 ? `HP ${u.hp}/${u.maxHp}` : "DEFEATED";
-            lines.push(`[${side}] ${u.name}: ${status}`);
+            row.setText(`[${side}] ${u.name}: ${status}`);
+            row.setColor(u.hp > 0 ? "#ecf0f1" : "#95a5a6");
+            row.setPosition(padX, firstRowY + index * rowStep);
+            row.setVisible(true);
+
+            if (row.width > maxWidth) {
+                maxWidth = row.width;
+            }
+            if (index === 0) {
+                firstRowHeight = Math.ceil(row.height);
+            }
+        });
+
+        for (let i = orderedEntries.length; i < this.unitStatusRows.length; i++) {
+            this.unitStatusRows[i].setVisible(false);
+            this.unitMultiTurnBadges[i].setVisible(false);
         }
-        this.unitStatusText.setText(lines.join("\n"));
+
+        const panelWidth = Math.ceil(maxWidth) + padX * 2;
+        const panelHeight = firstRowY + orderedEntries.length * rowStep - 4 + padY;
+        this.unitStatusBg.setSize(panelWidth, panelHeight);
+
+        orderedEntries.forEach(({ unit: u, consecutiveTurns }, index) => {
+            const badge = this.unitMultiTurnBadges[index];
+            if (u.hp > 0 && consecutiveTurns > 1) {
+                const row = this.unitStatusRows[index];
+                badge
+                    .setText(`x${consecutiveTurns}`)
+                    .setPosition(panelWidth + 8, row.y + row.height / 2)
+                    .setVisible(true);
+            } else {
+                badge.setVisible(false);
+            }
+        });
+
+        const activeUnit = orderedEntries[0]?.unit.isActiveTurn ? orderedEntries[0].unit : undefined;
+        if (activeUnit) {
+            this.activeUnitGlow
+                .setPosition(4, firstRowY - 3)
+                .setSize(panelWidth - 8, firstRowHeight + 5)
+                .setVisible(true);
+
+            if (this.lastGlowingUnit !== activeUnit || !this.activeUnitGlowTween?.isPlaying()) {
+                this.lastGlowingUnit = activeUnit;
+                this.activeUnitGlowTween?.stop();
+                this.activeUnitGlow.setAlpha(0.28);
+                this.activeUnitGlowTween = this.tweens.add({
+                    targets: this.activeUnitGlow,
+                    alpha: 0.82,
+                    duration: 1100,
+                    yoyo: true,
+                    repeat: -1,
+                    ease: "Sine.easeInOut"
+                });
+            }
+        } else {
+            this.lastGlowingUnit = undefined;
+            this.activeUnitGlowTween?.stop();
+            this.activeUnitGlowTween = undefined;
+            this.activeUnitGlow.setVisible(false);
+        }
     }
 
     showMenu(title: string, options: MenuOption[]) {
@@ -329,12 +453,50 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
         stepNext(0);
     }
 
+    private pickDodgeScreenPos(attacker: Kombatant, defender: Kombatant): { x: number; y: number } {
+        const shotDx = defender.gridX - attacker.gridX;
+        const shotDy = defender.gridY - attacker.gridY;
+        const dirs = [
+            { dx: 1, dy: 0 },
+            { dx: -1, dy: 0 },
+            { dx: 0, dy: 1 },
+            { dx: 0, dy: -1 }
+        ];
+
+        const candidates = dirs
+            .map(d => ({
+                x: defender.gridX + d.dx,
+                y: defender.gridY + d.dy,
+                offShotLine: Math.abs(d.dx * shotDy - d.dy * shotDx) > 0
+            }))
+            .filter(c => this.battle.grid.isValidSquare(c.x, c.y) && this.battle.grid.squares[c.x][c.y].accessible);
+
+        const best =
+            candidates.find(c => c.offShotLine && !this.battle.grid.squares[c.x][c.y].occupiedBy) ??
+            candidates.find(c => c.offShotLine) ??
+            candidates.find(c => !this.battle.grid.squares[c.x][c.y].occupiedBy) ??
+            candidates[0];
+
+        if (best) {
+            return gridToScreen(best.x, best.y);
+        }
+
+        const origScreen = gridToScreen(attacker.gridX, attacker.gridY);
+        const defScreen = gridToScreen(defender.gridX, defender.gridY);
+        const norm = Math.hypot(defScreen.x - origScreen.x, defScreen.y - origScreen.y) || 1;
+        return {
+            x: defScreen.x - ((defScreen.y - origScreen.y) / norm) * 16,
+            y: defScreen.y + ((defScreen.x - origScreen.x) / norm) * 8
+        };
+    }
+
     animateAttack(
         attacker: Kombatant,
         defender: Kombatant,
         targetSquare: BattleSquare,
         onHit: () => void,
-        onComplete: () => void
+        onComplete: () => void,
+        missed: boolean = false
     ) {
         const dx = targetSquare.x - attacker.gridX;
         const dy = targetSquare.y - attacker.gridY;
@@ -347,9 +509,84 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
             attacker.setShooting(true);
             playPewPew(this);
 
+            const dirNorm = Math.hypot(defScreen.x - origScreen.x, defScreen.y - origScreen.y) || 1;
+            const unitDirX = (defScreen.x - origScreen.x) / dirNorm;
+            const unitDirY = (defScreen.y - origScreen.y) / dirNorm;
+
             const bullet = this.add.circle(origScreen.x, origScreen.y - 10, 2.5, 0xffe066)
                 .setStrokeStyle(1, 0xff6b00)
                 .setDepth(1000);
+
+            const recoilX = origScreen.x - unitDirX * 3;
+            const recoilY = origScreen.y - unitDirY * 3;
+
+            if (missed) {
+                const dodgePos = this.pickDodgeScreenPos(attacker, defender);
+                const overshootX = defScreen.x + unitDirX * 42;
+                const overshootY = defScreen.y - 10 + unitDirY * 42;
+
+                let pending = 2;
+                const finishMissSequence = () => {
+                    pending -= 1;
+                    if (pending === 0) {
+                        attacker.setShooting(false);
+                        onComplete();
+                    }
+                };
+
+                // Target quickly shifts to an adjacent tile out of the bullet's path
+                this.tweens.add({
+                    targets: defender.sprite,
+                    x: dodgePos.x,
+                    y: dodgePos.y,
+                    duration: 90,
+                    ease: "Quad.easeOut",
+                    onUpdate: () => {
+                        defender.syncOverheadUI();
+                    }
+                });
+
+                // Bullet whizzes past the defender's tile, then the defender steps back
+                this.tweens.add({
+                    targets: bullet,
+                    x: overshootX,
+                    y: overshootY,
+                    duration: 260,
+                    onComplete: () => {
+                        bullet.destroy();
+                        onHit();
+                        this.tweens.add({
+                            targets: defender.sprite,
+                            x: defScreen.x,
+                            y: defScreen.y,
+                            duration: 120,
+                            ease: "Quad.easeInOut",
+                            onUpdate: () => {
+                                defender.syncOverheadUI();
+                            },
+                            onComplete: () => {
+                                defender.setPosition(defender.gridX, defender.gridY);
+                                finishMissSequence();
+                            }
+                        });
+                    }
+                });
+
+                this.tweens.add({
+                    targets: attacker.sprite,
+                    x: recoilX,
+                    y: recoilY,
+                    duration: 90,
+                    yoyo: true,
+                    onUpdate: () => {
+                        attacker.syncOverheadUI();
+                    },
+                    onComplete: () => {
+                        this.time.delayedCall(260, finishMissSequence);
+                    }
+                });
+                return;
+            }
 
             this.tweens.add({
                 targets: bullet,
@@ -363,10 +600,6 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
             });
 
             // Subtle recoil while holding the directional shooting sprite
-            const dirNorm = Math.hypot(defScreen.x - origScreen.x, defScreen.y - origScreen.y) || 1;
-            const recoilX = origScreen.x - ((defScreen.x - origScreen.x) / dirNorm) * 3;
-            const recoilY = origScreen.y - ((defScreen.y - origScreen.y) / dirNorm) * 3;
-
             this.tweens.add({
                 targets: attacker.sprite,
                 x: recoilX,
@@ -490,6 +723,27 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
         });
     }
 
+    showMissEffect(target: Kombatant) {
+        const screen = gridToScreen(target.gridX, target.gridY);
+        const popText = this.add.text(screen.x, screen.y - 34, "MISS!", {
+            fontFamily: '"Press Start 2P", monospace',
+            fontSize: "20px",
+            fontStyle: "bold",
+            color: "#ffe066",
+            stroke: "#000000",
+            strokeThickness: 4,
+            resolution: 2
+        }).setOrigin(0.5).setScale(0.45).setDepth(1001);
+
+        this.tweens.add({
+            targets: popText,
+            y: popText.y - 18,
+            alpha: 0,
+            duration: 1000,
+            onComplete: () => popText.destroy()
+        });
+    }
+
     // --- UI & Rendering Helpers ---
 
     /**
@@ -534,21 +788,38 @@ export class Battle_in_Bank extends Scene implements BankBattleView {
         .setScale(invZoom)
         .setDepth(1000);
 
-        // Top-left Unit HP Status Roster so all units' HP is clearly visible at all times
-        this.unitStatusText = this.add.text(view.left + 8, view.top + 8, "", {
+        // Top-left Unit Turn Order & HP Status Roster
+        this.unitStatusRows = [];
+        this.unitMultiTurnBadges = [];
+        this.lastGlowingUnit = undefined;
+        this.activeUnitGlowTween?.stop();
+        this.activeUnitGlowTween = undefined;
+
+        this.unitStatusContainer = this.add.container(view.left + 8, view.top + 8)
+            .setScale(invZoom)
+            .setDepth(1000);
+
+        this.unitStatusBg = this.add.rectangle(0, 0, 10, 10, 0x10182b, 0.9)
+            .setOrigin(0, 0);
+
+        this.activeUnitGlow = this.add.rectangle(4, 0, 10, 18, 0x00ff66, 1)
+            .setOrigin(0, 0)
+            .setVisible(false);
+
+        this.unitStatusHeader = this.add.text(10, 8, "UNIT STATUS", {
             fontFamily: '"Press Start 2P", monospace',
             fontSize: "13px",
             color: "#ecf0f1",
-            backgroundColor: "#10182be6",
-            padding: { x: 10, y: 8 },
             stroke: "#000000",
             strokeThickness: 2,
-            lineSpacing: 4,
             resolution: 2
-        })
-        .setOrigin(0, 0)
-        .setScale(invZoom)
-        .setDepth(1000);
+        }).setOrigin(0, 0);
+
+        this.unitStatusContainer.add([
+            this.unitStatusBg,
+            this.activeUnitGlow,
+            this.unitStatusHeader
+        ]);
 
         // Top-right Controls Guide box so the player immediately sees how to navigate
         const guideLines = [

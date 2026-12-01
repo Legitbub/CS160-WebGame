@@ -41,16 +41,14 @@ export class MainMenu extends Scene
         }
 
         if (!bgm.isPlaying) {
-            const playBgm = () => {
-                if (!bgm.isPlaying && (this.scene.isActive("MainMenu") || this.scene.isActive("Cutscene"))) {
-                    bgm.play("loop_segment");
-                }
-            };
-
             if (this.sound.locked) {
-                this.sound.once("unlocked", playBgm);
+                this.sound.once("unlocked", () => {
+                    if (!bgm.isPlaying && (this.scene.isActive("MainMenu") || this.scene.isActive("Cutscene"))) {
+                        bgm.play("loop_segment");
+                    }
+                });
             } else {
-                playBgm();
+                bgm.play("loop_segment");
             }
         }
 

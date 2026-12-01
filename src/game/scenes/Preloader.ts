@@ -86,6 +86,7 @@ export class Preloader extends Scene
         this.load.image("floors", "/scene_tilemaps/Bank_Isometric_Tileset/Floors.png");
         this.load.image("walls", "/scene_tilemaps/Bank_Isometric_Tileset/Walls.png");
         this.load.tilemapTiledJSON("bank_battle_map", "/assets/bank_level.json");
+        this.load.audio("bank_bgm", "/battle-in-the-bank-get-a-job-damjustin25.custom_score.mp3");
         this.load.spritesheet("robber_stationary", "/assets/robber spritesheet.png", {
             frameWidth: 32,
             frameHeight: 32

@@ -514,3 +514,69 @@ export function playPizzaBgm(scene: Phaser.Scene): void {
 export function stopPizzaBgm(scene: Phaser.Scene): void {
     scene.sound.get(PIZZA_BGM_KEY)?.stop();
 }
+
+/**
+ * Classic cartoon banana-peel slipping whistle ("wheee-OOOP!"):
+ * Rapid upward slide whistle with vibrato wobble followed by a quick comic swoop.
+ */
+export function playBananaSlip(scene: Phaser.Scene): void {
+    const ctx = getAudioContext(scene);
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const duration = 0.46;
+
+    // Main slide-whistle oscillator
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = "sine";
+
+    // Rapid upward slip -> quick dip -> high comic flick-up
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(1250, now + 0.16);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.28);
+    osc.frequency.exponentialRampToValueAtTime(1650, now + duration);
+
+    // Subtle triangle overtone for classic cartoon whistle brightness
+    const overtone = ctx.createOscillator();
+    const overtoneGain = ctx.createGain();
+    overtone.type = "triangle";
+    overtone.frequency.setValueAtTime(680, now);
+    overtone.frequency.exponentialRampToValueAtTime(2500, now + 0.16);
+    overtone.frequency.exponentialRampToValueAtTime(960, now + 0.28);
+    overtone.frequency.exponentialRampToValueAtTime(3300, now + duration);
+
+    // Fast LFO vibrato for the wobbly "scrambling feet" feel
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.type = "sine";
+    lfo.frequency.setValueAtTime(28, now);
+    lfoGain.gain.setValueAtTime(55, now);
+    lfoGain.gain.linearRampToValueAtTime(20, now + duration);
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+    lfoGain.connect(overtone.frequency);
+
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.linearRampToValueAtTime(0.32, now + 0.025);
+    oscGain.gain.setValueAtTime(0.28, now + duration - 0.08);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    overtoneGain.gain.setValueAtTime(0.001, now);
+    overtoneGain.gain.linearRampToValueAtTime(0.09, now + 0.025);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    overtone.connect(overtoneGain);
+    overtoneGain.connect(ctx.destination);
+
+    osc.start(now);
+    overtone.start(now);
+    lfo.start(now);
+
+    osc.stop(now + duration);
+    overtone.stop(now + duration);
+    lfo.stop(now + duration);
+}

@@ -118,6 +118,9 @@ export class Preloader extends Scene
         PIZZA_ORDER_SPRITES.forEach((key) => {
             this.load.image(key, `/assets/pizza_shop/pizza_orders/${key}.png`);
         });
+
+        // Runner Scene Assets
+        this.load.audio("runner_bgm", "/runner-get-a-job-damjustin25.custom_score.mp3");
     }
 
     create ()
@@ -205,7 +208,7 @@ export class Preloader extends Scene
             if (this.sound.locked) {
                 this.sound.unlock();
             }
-            this.scene.start('MainMenu');
+            this.scene.start('Runner');
         };
 
         buttonBg.on('pointerover', () => {

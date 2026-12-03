@@ -580,3 +580,151 @@ export function playBananaSlip(scene: Phaser.Scene): void {
     overtone.stop(now + duration);
     lfo.stop(now + duration);
 }
+
+/**
+ * Heavy, metallic car-crash impact sound for bumping into a car in the Runner level:
+ * Combines a deep low-end collision thud, a crunchy noise burst for debris/impact,
+ * and brief inharmonic metallic clangs for fender crunch.
+ */
+export function playCarCrash(scene: Phaser.Scene): void {
+    const ctx = getAudioContext(scene);
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const crashDuration = 0.42;
+
+    // 1. Deep low-end impact thud (165Hz -> 32Hz)
+    const thudDur = 0.24;
+    const thudOsc = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+
+    thudOsc.type = "triangle";
+    thudOsc.frequency.setValueAtTime(165, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(32, now + thudDur);
+
+    thudGain.gain.setValueAtTime(0.75, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + thudDur);
+
+    thudOsc.connect(thudGain);
+    thudGain.connect(ctx.destination);
+
+    thudOsc.start(now);
+    thudOsc.stop(now + thudDur);
+
+    // 2. Crunchy impact noise burst (metal crumple + debris)
+    const bufferSize = Math.floor(ctx.sampleRate * crashDuration);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const output = noiseBuffer.getChannelData(0);
+
+    let heldSample = 0;
+    for (let i = 0; i < bufferSize; i++) {
+        const t = i / bufferSize;
+        if (i % 3 === 0) {
+            heldSample = Math.random() * 2 - 1;
+        }
+        const white = Math.random() * 2 - 1;
+        const raw = 0.55 * heldSample + 0.45 * white;
+        const env = t < 0.04 ? 1.0 : Math.pow(1 - (t - 0.04) / 0.96, 1.8);
+        output[i] = Math.tanh(raw * 2.0) * env;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = "lowpass";
+    lowpass.frequency.setValueAtTime(3200, now);
+    lowpass.frequency.exponentialRampToValueAtTime(900, now + 0.12);
+    lowpass.frequency.exponentialRampToValueAtTime(320, now + crashDuration);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.65, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.005, now + crashDuration);
+
+    noise.connect(lowpass);
+    lowpass.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+
+    noise.start(now);
+    noise.stop(now + crashDuration);
+
+    // 3. Short inharmonic metallic clang overtones for fender crunch
+    const metallicFreqs = [
+        { start: 540, end: 290, dur: 0.15, vol: 0.18 },
+        { start: 830, end: 410, dur: 0.12, vol: 0.14 }
+    ];
+
+    metallicFreqs.forEach(({ start, end, dur, vol }) => {
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(start, now);
+        osc.frequency.exponentialRampToValueAtTime(end, now + dur);
+
+        filter.type = "bandpass";
+        filter.frequency.setValueAtTime(1100, now);
+        filter.Q.setValueAtTime(2.0, now);
+
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(now);
+        osc.stop(now + dur);
+    });
+}
+
+/**
+ * Bright, crisp arcade coin-pickup "b-ding!" ping for collecting coins in the Runner level.
+ */
+export function playCoinPing(scene: Phaser.Scene): void {
+    const ctx = getAudioContext(scene);
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = [
+        { freq: 987.77, delay: 0, duration: 0.075, volume: 0.24 }, // B5
+        { freq: 1318.51, delay: 0.065, duration: 0.22, volume: 0.26 } // E6
+    ];
+
+    notes.forEach(({ freq, delay, duration, volume }) => {
+        const start = now + delay;
+
+        // Primary bright sine ping
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(volume, start + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(start);
+        osc.stop(start + duration);
+
+        // Subtle triangle octave shimmer for metallic coin sparkle
+        const shimmer = ctx.createOscillator();
+        const shimmerGain = ctx.createGain();
+        shimmer.type = "triangle";
+        shimmer.frequency.setValueAtTime(freq * 2, start);
+
+        shimmerGain.gain.setValueAtTime(0.001, start);
+        shimmerGain.gain.linearRampToValueAtTime(volume * 0.25, start + 0.006);
+        shimmerGain.gain.exponentialRampToValueAtTime(0.001, start + duration * 0.65);
+
+        shimmer.connect(shimmerGain);
+        shimmerGain.connect(ctx.destination);
+
+        shimmer.start(start);
+        shimmer.stop(start + duration * 0.65);
+    });
+}

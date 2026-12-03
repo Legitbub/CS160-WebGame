@@ -6,6 +6,10 @@ import { RunnerHud } from "../runner/RunnerHud";
 import { RunnerCars } from "../runner/RunnerCars";
 import { RunnerPowerUps } from "../runner/RunnerPowerUps";
 import { RunnerState } from "../runner/RunnerTypes";
+import {
+    playCarCrash,
+    playCoinPing
+} from "../utilities/SoundEffects";
 
 interface RunnerStartData {
     score?: number;
@@ -32,6 +36,7 @@ export class Runner extends Scene {
     private currentLane = 1;
     private gameEnded = false;
     private isInvulnerable = false;
+    private isRestarting = false;
 
     private runSpeed = 180;
     private elapsedTime = 0;
@@ -95,10 +100,44 @@ export class Runner extends Scene {
     create() {
         this.gameEnded = false;
         this.isInvulnerable = false;
+        this.isRestarting = false;
         this.invulnerabilityTimer?.remove(false);
         this.invulnerabilityBlinkTimer?.remove(false);
         this.currentLane = 1;
         this.combo = 0;
+
+        // Play Runner background music (0s to 25s loop) until the player completes or exits the level
+        let runnerBgm = this.sound.get("runner_bgm");
+        if (!runnerBgm) {
+            runnerBgm = this.sound.add("runner_bgm");
+            runnerBgm.addMarker({
+                name: "runner_loop",
+                start: 0,
+                duration: 25,
+                config: {
+                    loop: true,
+                    volume: 1
+                }
+            });
+        }
+
+        if (!runnerBgm.isPlaying) {
+            if (this.sound.locked) {
+                this.sound.once("unlocked", () => {
+                    if (!runnerBgm.isPlaying && this.scene.isActive("Runner") && !this.gameEnded) {
+                        runnerBgm.play("runner_loop");
+                    }
+                });
+            } else {
+                runnerBgm.play("runner_loop");
+            }
+        }
+
+        this.events.once("shutdown", () => {
+            if (!this.isRestarting) {
+                this.sound.stopByKey("runner_bgm");
+            }
+        });
 
         this.score = this.startingScore;
         this.coinsCollected =
@@ -379,6 +418,7 @@ export class Runner extends Scene {
             .setDepth(101);
 
         this.time.delayedCall(900, () => {
+            this.isRestarting = true;
             this.scene.restart({
                 score: this.score,
                 coins: this.coinsCollected,
@@ -392,6 +432,7 @@ export class Runner extends Scene {
 
     private finishDelivery() {
         this.gameEnded = true;
+        this.sound.stopByKey("runner_bgm");
 
         this.player.setVelocity(0, 0);
         this.player.anims.stop();
@@ -565,6 +606,7 @@ export class Runner extends Scene {
         }
 
         this.coinsCollected++;
+        playCoinPing(this);
 
         const comboMultiplier =
             this.combo > 0
@@ -709,6 +751,8 @@ export class Runner extends Scene {
         if (this.gameEnded || this.isInvulnerable) {
             return;
         }
+
+        playCarCrash(this);
 
         if (this.powerUps.consumeShield()) {
             this.packageCondition = Math.max(
@@ -875,6 +919,7 @@ export class Runner extends Scene {
             {
                 button: retry,
                 action: () => {
+                    this.isRestarting = true;
                     this.scene.restart();
                 }
             },

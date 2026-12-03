@@ -432,6 +432,7 @@ export class Runner extends Scene {
 
     private finishDelivery() {
         this.gameEnded = true;
+        this.registry.set("runnerCompleted", true);
         this.sound.stopByKey("runner_bgm");
 
         this.player.setVelocity(0, 0);
